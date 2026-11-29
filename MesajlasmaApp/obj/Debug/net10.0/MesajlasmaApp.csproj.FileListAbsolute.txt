@@ -134,3 +134,5 @@ C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\refint\Mesaj
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\MesajlasmaApp.pdb
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\MesajlasmaApp.genruntimeconfig.cache
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\ref\MesajlasmaApp.dll
+C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\bin\Debug\net10.0\appsettings.Productions.json
+C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\staticwebassets.upToDateCheck.txt

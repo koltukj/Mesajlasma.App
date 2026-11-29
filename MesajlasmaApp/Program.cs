@@ -110,6 +110,7 @@ app.MapGet("/health", async (AppDbContext db) =>
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapChatEndpoints();
+app.MapGroupEndpoints();
 app.MapHub<ChatHub>("/hubs/chat");
 
 await app.InitializeDatabaseAsync();

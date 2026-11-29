@@ -21,7 +21,6 @@ public static class ChatEndpoints
             .DisableAntiforgery()
             .RequireRateLimiting(RateLimits.Uploads);
         conversations.MapPost("/{conversationId:guid}/read", MarkReadAsync);
-
         var messages = app.MapGroup("/api/messages").RequireAuthorization();
         messages.MapPut("/{messageId:guid}", EditMessageAsync).RequireRateLimiting(RateLimits.Messages);
         messages.MapDelete("/{messageId:guid}", DeleteMessageAsync);
@@ -34,18 +33,28 @@ public static class ChatEndpoints
     private static async Task<IResult> GetConversationsAsync(HttpContext httpContext, AppDbContext db, PresenceTracker presence)
     {
         var userId = httpContext.User.GetUserId();
-
-        var mine = await db.ConversationParticipants.AsNoTracking()
+        var conversationIds = await db.ConversationParticipants.AsNoTracking()
             .Where(participant => participant.UserId == userId)
-            .Select(participant => new { participant.ConversationId, participant.Conversation.UpdatedAt })
+            .Select(participant => participant.ConversationId)
             .ToListAsync();
-        if (mine.Count == 0) return Results.Ok(Array.Empty<ConversationDto>());
 
-        var conversationIds = mine.Select(item => item.ConversationId).ToList();
+        var result = await BuildConversationDtosAsync(db, userId, conversationIds, presence);
+        return Results.Ok(result);
+    }
 
-        var others = await db.ConversationParticipants.AsNoTracking()
+    /// <summary>Verilen sohbetleri (birebir + grup) liste görünümü için DTO'ya çevirir. En yeni en üstte.</summary>
+    internal static async Task<List<ConversationDto>> BuildConversationDtosAsync(
+        AppDbContext db, Guid userId, List<Guid> conversationIds, PresenceTracker presence)
+    {
+        if (conversationIds.Count == 0) return [];
+
+        var conversations = await db.Conversations.AsNoTracking()
+            .Where(conversation => conversationIds.Contains(conversation.Id))
+            .ToListAsync();
+
+        var participants = await db.ConversationParticipants.AsNoTracking()
             .Include(participant => participant.User)
-            .Where(participant => conversationIds.Contains(participant.ConversationId) && participant.UserId != userId)
+            .Where(participant => conversationIds.Contains(participant.ConversationId))
             .ToListAsync();
 
         var lastMessages = await db.Messages.AsNoTracking()
@@ -59,6 +68,7 @@ public static class ChatEndpoints
                 from message in db.Messages
                 join participant in db.ConversationParticipants on message.ConversationId equals participant.ConversationId
                 where participant.UserId == userId &&
+                      conversationIds.Contains(message.ConversationId) &&
                       message.SenderId != userId &&
                       !message.IsDeleted &&
                       (participant.LastReadAt == null || message.SentAt > participant.LastReadAt) &&
@@ -68,21 +78,23 @@ public static class ChatEndpoints
             .ToDictionaryAsync(item => item.ConversationId, item => item.Count);
 
         var result = new List<ConversationDto>();
-        foreach (var item in mine.OrderByDescending(entry => entry.UpdatedAt))
+        foreach (var conversation in conversations.OrderByDescending(item => item.UpdatedAt))
         {
-            var other = others.FirstOrDefault(participant => participant.ConversationId == item.ConversationId);
-            if (other is null) continue;
+            var members = participants.Where(participant => participant.ConversationId == conversation.Id).ToList();
 
-            var last = lastMessages.FirstOrDefault(message => message.ConversationId == item.ConversationId);
-            result.Add(new ConversationDto(
-                item.ConversationId,
-                DtoMapper.ToUser(other.User, presence),
-                last is null ? null : DtoMapper.ToMessage(last, other.LastDeliveredAt, other.LastReadAt),
-                unreadCounts.GetValueOrDefault(item.ConversationId),
-                item.UpdatedAt));
+            // Birebir sohbette karşı taraf yoksa (hesap silinmiş vb.) listede gösterme.
+            if (!conversation.IsGroup && members.All(participant => participant.UserId == userId)) continue;
+
+            result.Add(DtoMapper.ToConversation(
+                conversation,
+                userId,
+                members,
+                lastMessages.FirstOrDefault(message => message.ConversationId == conversation.Id),
+                unreadCounts.GetValueOrDefault(conversation.Id),
+                presence));
         }
 
-        return Results.Ok(result);
+        return result;
     }
 
     private static async Task<IResult> CreateConversationAsync(
@@ -92,12 +104,13 @@ public static class ChatEndpoints
         if (request.UserId == userId)
             return Results.BadRequest(new ApiError("Kendinizle sohbet başlatamazsınız"));
 
-        var otherUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.UserId);
-        if (otherUser is null)
+        if (!await db.Users.AnyAsync(user => user.Id == request.UserId))
             return Results.NotFound(new ApiError("Kullanıcı bulunamadı"));
 
+        // Sadece birebir sohbetlere bak: 2 kişilik bir grup, birebir sohbet sayılmamalı.
         var conversationId = await db.Conversations
-            .Where(conversation => conversation.Participants.Count == 2 &&
+            .Where(conversation => !conversation.IsGroup &&
+                                   conversation.Participants.Count == 2 &&
                                    conversation.Participants.Any(participant => participant.UserId == userId) &&
                                    conversation.Participants.Any(participant => participant.UserId == request.UserId))
             .Select(conversation => (Guid?)conversation.Id)
@@ -113,24 +126,8 @@ public static class ChatEndpoints
             conversationId = conversation.Id;
         }
 
-        var participants = await db.ConversationParticipants.AsNoTracking()
-            .Where(participant => participant.ConversationId == conversationId)
-            .ToListAsync();
-        var other = participants.First(participant => participant.UserId == request.UserId);
-
-        var lastMessage = await db.Messages.AsNoTracking()
-            .Where(message => message.ConversationId == conversationId &&
-                              !message.HiddenFor.Any(hidden => hidden.UserId == userId))
-            .OrderByDescending(message => message.SentAt)
-            .FirstOrDefaultAsync();
-        var updatedAt = await db.Conversations.Where(item => item.Id == conversationId).Select(item => item.UpdatedAt).FirstAsync();
-
-        return Results.Ok(new ConversationDto(
-            conversationId.Value,
-            DtoMapper.ToUser(otherUser, presence),
-            lastMessage is null ? null : DtoMapper.ToMessage(lastMessage, other.LastDeliveredAt, other.LastReadAt),
-            0,
-            updatedAt));
+        var dto = (await BuildConversationDtosAsync(db, userId, [conversationId.Value], presence)).First();
+        return Results.Ok(dto with { UnreadCount = 0 });
     }
 
     // ------------------------------------------------------------------ Mesajlar
@@ -156,8 +153,7 @@ public static class ChatEndpoints
         var page = await query.OrderByDescending(message => message.SentAt).Take(limit).ToListAsync();
         page.Reverse();
 
-        var other = participants.FirstOrDefault(participant => participant.UserId != userId);
-        return Results.Ok(page.Select(message => DtoMapper.ToMessage(message, other?.LastDeliveredAt, other?.LastReadAt)));
+        return Results.Ok(page.Select(message => DtoMapper.ToMessage(message, participants)));
     }
 
     private static async Task<IResult> SearchMessagesAsync(Guid conversationId, string? q, HttpContext httpContext, AppDbContext db)
@@ -182,8 +178,7 @@ public static class ChatEndpoints
             .ToListAsync();
         results.Reverse();
 
-        var other = participants.FirstOrDefault(participant => participant.UserId != userId);
-        return Results.Ok(results.Select(message => DtoMapper.ToMessage(message, other?.LastDeliveredAt, other?.LastReadAt)));
+        return Results.Ok(results.Select(message => DtoMapper.ToMessage(message, participants)));
     }
 
     private static async Task<IResult> SendMessageAsync(
@@ -275,8 +270,7 @@ public static class ChatEndpoints
 
         await db.SaveChangesAsync();
 
-        var other = conversation.Participants.FirstOrDefault(participant => participant.UserId != senderId);
-        var dto = DtoMapper.ToMessage(message, other?.LastDeliveredAt, other?.LastReadAt);
+        var dto = DtoMapper.ToMessage(message, conversation.Participants);
         await notifier.SendToUsersAsync(conversation.Participants.Select(participant => participant.UserId), "MessageCreated", dto);
         return (dto, null);
     }
@@ -367,8 +361,7 @@ public static class ChatEndpoints
     private static async Task<MessageDto> BroadcastUpdatedAsync(AppDbContext db, ChatNotifier notifier, Message message)
     {
         var participants = await LoadParticipantsAsync(db, message.ConversationId);
-        var other = participants.FirstOrDefault(participant => participant.UserId != message.SenderId);
-        var dto = DtoMapper.ToMessage(message, other?.LastDeliveredAt, other?.LastReadAt);
+        var dto = DtoMapper.ToMessage(message, participants);
         await notifier.SendToUsersAsync(participants.Select(participant => participant.UserId), "MessageUpdated", dto);
         return dto;
     }

@@ -7,3 +7,6 @@
 **/*.db-shm
 **/*.db-wal
 .env
+**/*.PublishSettings
+**/Properties/PublishProfiles/
+**/appsettings.Properties.json

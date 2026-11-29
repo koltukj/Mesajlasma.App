@@ -29,6 +29,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             entity.HasKey(conversation => conversation.Id);
             entity.HasIndex(conversation => conversation.UpdatedAt);
+            entity.Property(conversation => conversation.Name).HasMaxLength(Limits.GroupName);
         });
 
         modelBuilder.Entity<ConversationParticipant>(entity =>
@@ -101,4 +102,6 @@ public static class Limits
     public const int PasswordMax = 128;
     public const long AttachmentMaxBytes = 10 * 1024 * 1024;
     public const long AvatarMaxBytes = 5 * 1024 * 1024;
+    public const int GroupName = 60;
+    public const int GroupMaxMembers = 100;
 }

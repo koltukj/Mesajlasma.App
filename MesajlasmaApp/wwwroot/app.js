@@ -18,8 +18,9 @@ const state = {
     inChatSearchMode: false,
     pendingFile: null,
     editingMessage: null,
-    typingUsers: new Map(), // conversationId -> timeoutId
+    typingUsers: new Map(), // conversationId -> { userId, timer }
     selectionVersion: 0,
+    groupDraftMembers: new Map(), // Yeni grup penceresinde seçilen kişiler: userId -> user
 };
 
 let connection = null;
@@ -49,6 +50,8 @@ async function restoreSession() {
 function showAuthScreen() {
     document.getElementById('appContainer').hidden = true;
     document.getElementById('profileModal').hidden = true;
+    document.getElementById('groupModal').hidden = true;
+    document.getElementById('groupInfoModal').hidden = true;
     document.getElementById('authContainer').hidden = false;
 }
 
@@ -175,6 +178,8 @@ async function startRealtime() {
     connection.on('UserUpdated', onUserUpdated);
     connection.on('ProfileUpdated', (me) => { state.me = me; renderCurrentUser(); });
     connection.on('Typing', onPartnerTyping);
+    connection.on('GroupUpdated', onGroupUpdated);
+    connection.on('GroupRemoved', onGroupRemoved);
 
     try {
         await connection.start();
@@ -242,6 +247,13 @@ function onConversationDelivered({ conversationId, userId, deliveredAt }) {
     const threshold = new Date(deliveredAt).getTime();
 
     const conversation = state.conversations.find(item => item.id === conversationId);
+    if (conversation?.isGroup) {
+        const member = findMember(conversation, userId);
+        if (member) member.lastDeliveredAt = deliveredAt;
+        refreshGroupStatuses(conversation);
+        return;
+    }
+
     if (conversation?.lastMessage && conversation.lastMessage.senderId === state.me.id && conversation.lastMessage.status === 'sent') {
         conversation.lastMessage.status = 'delivered';
     }
@@ -266,6 +278,16 @@ function onConversationRead({ conversationId, userId, readAt }) {
         return;
     }
 
+    if (conversation?.isGroup) {
+        const member = findMember(conversation, userId);
+        if (member) {
+            member.lastReadAt = readAt;
+            member.lastDeliveredAt = readAt;
+        }
+        refreshGroupStatuses(conversation);
+        return;
+    }
+
     const threshold = new Date(readAt).getTime();
     if (conversation?.lastMessage && conversation.lastMessage.senderId === state.me.id) {
         conversation.lastMessage.status = 'read';
@@ -283,9 +305,14 @@ function onConversationRead({ conversationId, userId, readAt }) {
 
 function onPresenceChanged({ userId, isOnline, lastSeenAt }) {
     for (const conversation of state.conversations) {
-        if (conversation.otherUser.id === userId) {
-            conversation.otherUser.isOnline = isOnline;
-            conversation.otherUser.lastSeenAt = lastSeenAt;
+        const users = conversation.isGroup
+            ? conversation.members.map(member => member.user)
+            : [conversation.otherUser];
+        for (const user of users) {
+            if (user?.id === userId) {
+                user.isOnline = isOnline;
+                user.lastSeenAt = lastSeenAt;
+            }
         }
     }
     renderSidebarList();
@@ -294,7 +321,10 @@ function onPresenceChanged({ userId, isOnline, lastSeenAt }) {
 
 function onUserUpdated(user) {
     for (const conversation of state.conversations) {
-        if (conversation.otherUser.id === user.id) {
+        if (conversation.isGroup) {
+            const member = findMember(conversation, user.id);
+            if (member) member.user = user;
+        } else if (conversation.otherUser?.id === user.id) {
             conversation.otherUser = user;
         }
     }
@@ -304,14 +334,14 @@ function onUserUpdated(user) {
 
 function onPartnerTyping({ conversationId, userId, isTyping }) {
     if (userId === state.me?.id) return;
-    clearTimeout(state.typingUsers.get(conversationId));
+    clearTimeout(state.typingUsers.get(conversationId)?.timer);
     if (isTyping) {
         const timer = setTimeout(() => {
             state.typingUsers.delete(conversationId);
             updatePartnerHeader();
             renderSidebarList();
         }, 3000);
-        state.typingUsers.set(conversationId, timer);
+        state.typingUsers.set(conversationId, { userId, timer });
     } else {
         state.typingUsers.delete(conversationId);
     }
@@ -344,7 +374,7 @@ function renderSidebarList() {
 
     const query = state.searchQuery.toLowerCase();
     const filtered = query
-        ? state.conversations.filter(item => item.otherUser.displayName.toLowerCase().includes(query))
+        ? state.conversations.filter(item => conversationTitle(item).toLowerCase().includes(query))
         : state.conversations;
 
     if (!query && filtered.length === 0) {
@@ -360,7 +390,7 @@ function renderSidebarList() {
     }
 
     if (query) {
-        const existingUserIds = new Set(state.conversations.map(item => item.otherUser.id));
+        const existingUserIds = new Set(state.conversations.filter(item => !item.isGroup).map(item => item.otherUser?.id));
         const extraUsers = state.searchUsers.filter(user => !existingUserIds.has(user.id));
 
         if (extraUsers.length > 0) {
@@ -384,6 +414,7 @@ function renderSidebarList() {
 
 function buildConversationItem(conversation) {
     const user = conversation.otherUser;
+    const title = conversationTitle(conversation);
     const item = document.createElement('div');
     item.className = `user-item${conversation.id === state.activeConversationId ? ' active' : ''}`;
     item.addEventListener('click', () => selectConversation(conversation.id));
@@ -392,10 +423,10 @@ function buildConversationItem(conversation) {
     avatarWrap.className = 'avatar-wrap';
     const avatar = document.createElement('img');
     avatar.className = 'avatar';
-    avatar.alt = user.displayName;
-    avatar.src = avatarSrc(user);
+    avatar.alt = title;
+    avatar.src = conversationAvatar(conversation);
     avatarWrap.appendChild(avatar);
-    if (user.isOnline) {
+    if (!conversation.isGroup && user?.isOnline) {
         const dot = document.createElement('span');
         dot.className = 'presence-dot';
         avatarWrap.appendChild(dot);
@@ -408,7 +439,7 @@ function buildConversationItem(conversation) {
     top.className = 'user-item-top';
     const name = document.createElement('span');
     name.className = 'user-item-name';
-    name.textContent = user.displayName;
+    name.textContent = conversation.isGroup ? `👥 ${title}` : title;
     const time = document.createElement('span');
     time.className = 'user-item-time';
     time.textContent = formatShortTime(conversation.lastMessage?.sentAt || conversation.updatedAt);
@@ -418,9 +449,10 @@ function buildConversationItem(conversation) {
     bottom.className = 'user-item-bottom';
     const sub = document.createElement('span');
     sub.className = 'user-item-sub';
-    sub.textContent = state.typingUsers.has(conversation.id)
-        ? 'Yazıyor...'
-        : formatPreview(conversation.lastMessage, user.statusMessage);
+    sub.textContent = typingLabel(conversation)
+        ?? formatPreview(conversation.lastMessage,
+            conversation.isGroup ? `${conversation.members.length} üye` : user?.statusMessage,
+            conversation);
     bottom.appendChild(sub);
 
     if (conversation.unreadCount > 0) {
@@ -459,10 +491,13 @@ function buildUserSearchItem(user) {
     return item;
 }
 
-function formatPreview(lastMessage, fallbackStatus) {
+function formatPreview(lastMessage, fallbackStatus, conversation = null) {
     if (!lastMessage) return fallbackStatus || 'Henüz mesaj yok';
     if (lastMessage.isDeleted) return '🚫 Bu mesaj silindi';
-    const prefix = lastMessage.senderId === state.me?.id ? 'Siz: ' : '';
+    let prefix = lastMessage.senderId === state.me?.id ? 'Siz: ' : '';
+    if (!prefix && conversation?.isGroup) {
+        prefix = `${firstName(memberName(conversation, lastMessage.senderId))}: `;
+    }
     if (lastMessage.attachment && !lastMessage.content) {
         return `${prefix}📎 ${lastMessage.attachment.name}`;
     }
@@ -556,13 +591,29 @@ function updatePartnerHeader() {
     const conversation = state.conversations.find(item => item.id === state.activeConversationId);
     if (!conversation) return;
 
+    document.getElementById('groupInfoButton').hidden = !conversation.isGroup;
+    document.getElementById('partnerInfo').classList.toggle('clickable', conversation.isGroup);
+
+    if (conversation.isGroup) {
+        document.getElementById('partnerName').textContent = conversation.name;
+        document.getElementById('partnerAvatar').src = conversationAvatar(conversation);
+        const status = document.getElementById('partnerStatus');
+        const typing = typingLabel(conversation);
+        status.classList.toggle('online', Boolean(typing));
+        status.textContent = typing ?? conversation.members
+            .map(member => member.user.id === state.me.id ? 'Siz' : member.user.displayName)
+            .join(', ');
+        return;
+    }
+
     const partner = conversation.otherUser;
+    if (!partner) return;
     document.getElementById('partnerName').textContent = partner.displayName;
     document.getElementById('partnerAvatar').src = avatarSrc(partner);
 
     const status = document.getElementById('partnerStatus');
     const isTyping = state.typingUsers.has(conversation.id);
-    status.classList.toggle('online', partner.isOnline || isTyping);
+    status.classList.toggle('online', Boolean(partner.isOnline || isTyping));
 
     if (isTyping) {
         status.textContent = 'Yazıyor...';
@@ -581,6 +632,7 @@ function resetChatPane() {
     document.getElementById('chatHeader').hidden = true;
     document.getElementById('chatInputContainer').hidden = true;
     document.getElementById('chatSearchBar').hidden = true;
+    document.getElementById('groupInfoButton').hidden = true;
     clearComposerMode();
     document.getElementById('chatMessages').innerHTML = `
         <div class="welcome-placeholder">
@@ -614,8 +666,11 @@ function renderMessages({ scrollToBottom = false, preserveScroll = false } = {})
         return;
     }
 
+    const activeConversation = state.conversations.find(item => item.id === state.activeConversationId);
+    let previous = null;
     for (const message of state.messages) {
-        container.appendChild(buildMessageRow(message));
+        container.appendChild(buildMessageRow(message, activeConversation, previous));
+        previous = message;
     }
 
     if (scrollToBottom) {
@@ -625,13 +680,22 @@ function renderMessages({ scrollToBottom = false, preserveScroll = false } = {})
     }
 }
 
-function buildMessageRow(message) {
+function buildMessageRow(message, conversation = null, previous = null) {
     const isOutgoing = message.senderId === state.me.id;
     const row = document.createElement('div');
     row.className = `message-row ${isOutgoing ? 'justify-out' : 'justify-in'}`;
 
     const bubble = document.createElement('div');
     bubble.className = `msg-bubble ${isOutgoing ? 'bubble-out' : 'bubble-in'}${message.isDeleted ? ' deleted' : ''}`;
+
+    // Grupta gelen mesajların üstünde gönderenin adı (art arda aynı kişiyse tekrar yazılmaz)
+    if (conversation?.isGroup && !isOutgoing && previous?.senderId !== message.senderId) {
+        const sender = document.createElement('div');
+        sender.className = 'message-sender';
+        sender.textContent = memberName(conversation, message.senderId);
+        sender.style.color = senderColor(message.senderId);
+        bubble.appendChild(sender);
+    }
 
     if (message.isDeleted) {
         const deleted = document.createElement('div');
@@ -984,6 +1048,386 @@ function buildEmojiPicker() {
 }
 
 // ============================================================================
+// Grup Sohbetleri
+// ============================================================================
+
+function conversationTitle(conversation) {
+    return conversation.isGroup ? conversation.name : (conversation.otherUser?.displayName || 'Bilinmeyen kullanıcı');
+}
+
+function conversationAvatar(conversation) {
+    return conversation.isGroup ? groupAvatarSrc(conversation.name) : avatarSrc(conversation.otherUser);
+}
+
+function findMember(conversation, userId) {
+    return conversation?.members?.find(member => member.user.id === userId) ?? null;
+}
+
+function memberName(conversation, userId) {
+    if (userId === state.me?.id) return 'Siz';
+    return findMember(conversation, userId)?.user.displayName ?? 'Ayrılan üye';
+}
+
+function firstName(name) {
+    return (name || '').split(' ')[0];
+}
+
+/** "Yazıyor..." metni; grupta kimin yazdığını da gösterir. Kimse yazmıyorsa null. */
+function typingLabel(conversation) {
+    const typing = state.typingUsers.get(conversation.id);
+    if (!typing) return null;
+    return conversation.isGroup ? `${firstName(memberName(conversation, typing.userId))} yazıyor...` : 'Yazıyor...';
+}
+
+/** Gönderen dışındaki herkes okuduysa "read", herkese teslim edildiyse "delivered". */
+function computeGroupStatus(conversation, message) {
+    const recipients = conversation.members.filter(member => member.user.id !== message.senderId);
+    if (recipients.length === 0) return 'sent';
+    const sentAt = new Date(message.sentAt).getTime();
+    const reached = (value) => value && new Date(value).getTime() >= sentAt;
+    if (recipients.every(member => reached(member.lastReadAt))) return 'read';
+    if (recipients.every(member => reached(member.lastDeliveredAt))) return 'delivered';
+    return 'sent';
+}
+
+function refreshGroupStatuses(conversation) {
+    if (conversation.lastMessage?.senderId === state.me.id) {
+        conversation.lastMessage.status = computeGroupStatus(conversation, conversation.lastMessage);
+        renderSidebarList();
+    }
+    if (conversation.id === state.activeConversationId) {
+        for (const msg of state.messages) {
+            if (msg.senderId === state.me.id) msg.status = computeGroupStatus(conversation, msg);
+        }
+        renderMessages({ preserveScroll: true });
+    }
+}
+
+function senderColor(userId) {
+    const colors = ['#22d3ee', '#f472b6', '#a78bfa', '#34d399', '#fbbf24', '#fb7185', '#60a5fa', '#f97316'];
+    let hash = 0;
+    for (const ch of userId) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return colors[hash % colors.length];
+}
+
+function groupAvatarSrc(name) {
+    const initials = (name || '?')
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map(part => part[0].toLocaleUpperCase('tr-TR'))
+        .join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+        <rect width="100%" height="100%" rx="20" fill="#0e7490"/>
+        <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle"
+              fill="#fff" font-family="Inter,sans-serif" font-size="30" font-weight="600">${escapeSvg(initials)}</text>
+    </svg>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function escapeSvg(text) {
+    return text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+async function onGroupUpdated({ conversationId }) {
+    await loadConversations();
+    if (conversationId === state.activeConversationId && !state.inChatSearchMode) {
+        renderMessages({ preserveScroll: true });
+    }
+    if (!document.getElementById('groupInfoModal').hidden && conversationId === state.activeConversationId) {
+        renderGroupInfo();
+    }
+}
+
+function onGroupRemoved({ conversationId, left }) {
+    if (!state.conversations.some(item => item.id === conversationId)) return; // zaten kaldırıldı
+    state.conversations = state.conversations.filter(item => item.id !== conversationId);
+    if (conversationId === state.activeConversationId) {
+        document.getElementById('groupInfoModal').hidden = true;
+        resetChatPane();
+    } else {
+        renderSidebarList();
+    }
+    toast(left ? 'Gruptan ayrıldınız' : 'Bir gruptan çıkarıldınız');
+}
+
+/**
+ * Kişi arama kutusu + sonuç listesi. Seçilen kişi onPick ile bildirilir.
+ * excludeIds: sonuçlarda gösterilmeyecek kullanıcılar (zaten seçilmiş/üye olanlar).
+ */
+function setupUserPicker(inputId, resultsId, { excludeIds, onPick }) {
+    const input = document.getElementById(inputId);
+    const results = document.getElementById(resultsId);
+    let debounce = null;
+    let lastUsers = [];
+
+    const render = () => {
+        results.innerHTML = '';
+        const excluded = excludeIds();
+        const users = lastUsers.filter(user => !excluded.has(user.id));
+        if (input.value.trim().length >= 2 && users.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'list-empty';
+            empty.textContent = 'Eşleşen kişi bulunamadı';
+            results.appendChild(empty);
+            return;
+        }
+        for (const user of users) {
+            const item = buildUserSearchItem(user);
+            const clone = item.cloneNode(true); // tıklama olayını (sohbet başlat) taşımadan kopyala
+            clone.querySelector('.user-item-sub').textContent = user.statusMessage || 'Eklemek için tıklayın';
+            clone.addEventListener('click', () => {
+                onPick(user);
+                input.value = '';
+                lastUsers = [];
+                render();
+                input.focus();
+            });
+            results.appendChild(clone);
+        }
+    };
+
+    input.addEventListener('input', () => {
+        clearTimeout(debounce);
+        const query = input.value.trim();
+        if (query.length < 2) {
+            lastUsers = [];
+            render();
+            return;
+        }
+        debounce = setTimeout(async () => {
+            try {
+                lastUsers = await api(`/api/users/search?q=${encodeURIComponent(query)}`);
+                render();
+            } catch { /* yoksay */ }
+        }, 220);
+    });
+
+    return {
+        reset() {
+            input.value = '';
+            lastUsers = [];
+            render();
+        },
+    };
+}
+
+let groupCreatePicker = null;
+let groupAddPicker = null;
+
+function bindGroupEvents() {
+    // Yeni grup
+    document.getElementById('newGroupButton').addEventListener('click', openGroupModal);
+    document.getElementById('closeGroupModal').addEventListener('click', () => {
+        document.getElementById('groupModal').hidden = true;
+    });
+    document.getElementById('groupModal').addEventListener('click', (event) => {
+        if (event.target.id === 'groupModal') event.target.hidden = true;
+    });
+    document.getElementById('createGroupBtn').addEventListener('click', createGroup);
+    groupCreatePicker = setupUserPicker('groupMemberSearch', 'groupSearchResults', {
+        excludeIds: () => new Set(state.groupDraftMembers.keys()),
+        onPick: (user) => {
+            state.groupDraftMembers.set(user.id, user);
+            renderGroupDraftChips();
+        },
+    });
+
+    // Grup bilgisi
+    document.getElementById('groupInfoButton').addEventListener('click', openGroupInfo);
+    document.getElementById('partnerInfo').addEventListener('click', () => {
+        const conversation = state.conversations.find(item => item.id === state.activeConversationId);
+        if (conversation?.isGroup) openGroupInfo();
+    });
+    document.getElementById('closeGroupInfoModal').addEventListener('click', () => {
+        document.getElementById('groupInfoModal').hidden = true;
+    });
+    document.getElementById('groupInfoModal').addEventListener('click', (event) => {
+        if (event.target.id === 'groupInfoModal') event.target.hidden = true;
+    });
+    document.getElementById('groupRenameForm').addEventListener('submit', renameGroup);
+    document.getElementById('leaveGroupBtn').addEventListener('click', leaveGroup);
+    groupAddPicker = setupUserPicker('groupAddSearch', 'groupAddResults', {
+        excludeIds: () => {
+            const conversation = state.conversations.find(item => item.id === state.activeConversationId);
+            return new Set((conversation?.members ?? []).map(member => member.user.id));
+        },
+        onPick: (user) => addGroupMember(user),
+    });
+}
+
+function openGroupModal() {
+    state.groupDraftMembers = new Map();
+    document.getElementById('groupNameInput').value = '';
+    groupCreatePicker.reset();
+    renderGroupDraftChips();
+    document.getElementById('groupModal').hidden = false;
+    document.getElementById('groupNameInput').focus();
+}
+
+function renderGroupDraftChips() {
+    const container = document.getElementById('groupSelectedChips');
+    container.innerHTML = '';
+    for (const user of state.groupDraftMembers.values()) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        const label = document.createElement('span');
+        label.textContent = user.displayName;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.title = 'Çıkar';
+        remove.innerHTML = '<i class="bi bi-x-lg"></i>';
+        remove.addEventListener('click', () => {
+            state.groupDraftMembers.delete(user.id);
+            renderGroupDraftChips();
+        });
+        chip.append(label, remove);
+        container.appendChild(chip);
+    }
+}
+
+async function createGroup() {
+    const name = document.getElementById('groupNameInput').value.trim();
+    if (!name) return toast('Grup adı girin', true);
+    if (state.groupDraftMembers.size === 0) return toast('Gruba en az bir kişi ekleyin', true);
+
+    const button = document.getElementById('createGroupBtn');
+    button.disabled = true;
+    try {
+        const conversation = await api('/api/groups', {
+            method: 'POST',
+            body: { name, memberIds: [...state.groupDraftMembers.keys()] },
+        });
+        if (!state.conversations.some(item => item.id === conversation.id)) {
+            state.conversations.unshift(conversation);
+        }
+        document.getElementById('groupModal').hidden = true;
+        await selectConversation(conversation.id);
+    } catch (error) {
+        toast(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function openGroupInfo() {
+    groupAddPicker.reset();
+    renderGroupInfo();
+    document.getElementById('groupInfoModal').hidden = false;
+}
+
+function renderGroupInfo() {
+    const conversation = state.conversations.find(item => item.id === state.activeConversationId);
+    if (!conversation?.isGroup) {
+        document.getElementById('groupInfoModal').hidden = true;
+        return;
+    }
+
+    const amAdmin = findMember(conversation, state.me.id)?.isAdmin === true;
+    const renameInput = document.getElementById('groupRenameInput');
+    if (document.activeElement !== renameInput) renameInput.value = conversation.name;
+    renameInput.readOnly = !amAdmin;
+    document.getElementById('groupRenameBtn').hidden = !amAdmin;
+    document.getElementById('groupAddSection').hidden = !amAdmin;
+    document.getElementById('groupMemberCount').textContent = `Üyeler (${conversation.members.length})`;
+
+    const list = document.getElementById('groupMemberList');
+    list.innerHTML = '';
+    for (const member of conversation.members) {
+        const isMe = member.user.id === state.me.id;
+        const row = document.createElement('div');
+        row.className = 'user-item';
+
+        const avatar = document.createElement('img');
+        avatar.className = 'avatar';
+        avatar.alt = member.user.displayName;
+        avatar.src = avatarSrc(member.user);
+
+        const body = document.createElement('div');
+        body.className = 'user-item-body';
+        const name = document.createElement('div');
+        name.className = 'user-item-name';
+        name.textContent = isMe ? `${member.user.displayName} (Siz)` : member.user.displayName;
+        const sub = document.createElement('div');
+        sub.className = 'user-item-sub';
+        sub.textContent = member.user.isOnline ? 'Çevrimiçi' : (member.user.statusMessage || '');
+        body.append(name, sub);
+        row.append(avatar, body);
+
+        if (member.isAdmin) {
+            const badge = document.createElement('span');
+            badge.className = 'admin-badge';
+            badge.textContent = 'Yönetici';
+            row.appendChild(badge);
+        }
+
+        if (amAdmin && !isMe) {
+            const remove = document.createElement('button');
+            remove.className = 'member-remove-btn';
+            remove.title = 'Gruptan çıkar';
+            remove.innerHTML = '<i class="bi bi-person-dash"></i>';
+            remove.addEventListener('click', () => removeGroupMember(conversation, member.user));
+            row.appendChild(remove);
+        }
+
+        list.appendChild(row);
+    }
+}
+
+async function renameGroup(event) {
+    event.preventDefault();
+    const name = document.getElementById('groupRenameInput').value.trim();
+    if (!name || !state.activeConversationId) return;
+    try {
+        await api(`/api/groups/${state.activeConversationId}`, { method: 'PUT', body: { name } });
+        document.getElementById('groupRenameInput').blur();
+        await refreshAfterGroupChange();
+        toast('Grup adı güncellendi');
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+async function addGroupMember(user) {
+    if (!state.activeConversationId) return;
+    try {
+        await api(`/api/groups/${state.activeConversationId}/members`, { method: 'POST', body: { userIds: [user.id] } });
+        await refreshAfterGroupChange();
+        toast(`${user.displayName} gruba eklendi`);
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+async function removeGroupMember(conversation, user) {
+    if (!confirm(`${user.displayName} gruptan çıkarılsın mı?`)) return;
+    try {
+        await api(`/api/groups/${conversation.id}/members/${user.id}`, { method: 'DELETE' });
+        await refreshAfterGroupChange();
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+/** Gerçek zamanlı bağlantı kopuk olsa bile listeyi ve açık pencereyi güncel tutar. */
+async function refreshAfterGroupChange() {
+    await loadConversations();
+    if (!document.getElementById('groupInfoModal').hidden) renderGroupInfo();
+}
+
+async function leaveGroup() {
+    const conversation = state.conversations.find(item => item.id === state.activeConversationId);
+    if (!conversation?.isGroup) return;
+    if (!confirm(`"${conversation.name}" grubundan ayrılmak istiyor musunuz?`)) return;
+    try {
+        await api(`/api/groups/${conversation.id}/members/${state.me.id}`, { method: 'DELETE' });
+        onGroupRemoved({ conversationId: conversation.id, left: true });
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+// ============================================================================
 // Olay Bağlantıları ve Yardımcılar
 // ============================================================================
 
@@ -1063,6 +1507,8 @@ function bindEvents() {
     document.getElementById('changeAvatarBtn').addEventListener('click', () => document.getElementById('profilePhotoInput').click());
     document.getElementById('profilePhotoInput').addEventListener('change', uploadAvatar);
     document.getElementById('removeAvatarBtn').addEventListener('click', removeAvatar);
+
+    bindGroupEvents();
 }
 
 function clearUserSearch() {

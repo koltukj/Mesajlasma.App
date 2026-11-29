@@ -46,6 +46,7 @@ public static class DatabaseSetup
         // Not: Şema ilk çalıştırmada oluşturulur. İleride şema değişikliği gerekirse
         // EF Core Migrations'a geçilmelidir (README'ye bakın).
         await db.Database.EnsureCreatedAsync();
+        await EnsureGroupColumnsAsync(db, logger);
         logger.LogInformation("Veritabanı hazır ({Provider})", db.Database.ProviderName);
 
         if (app.Configuration.GetValue<bool>("Seed:DemoUsers") &&
@@ -53,6 +54,40 @@ public static class DatabaseSetup
         {
             await SeedDemoDataAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>());
             logger.LogInformation("Önceki kullanıcılar ve sohbet verileri yüklendi.");
+        }
+    }
+
+    /// <summary>
+    /// EnsureCreated mevcut bir veritabanına yeni sütun eklemez. Grup özelliğinden önce oluşturulmuş
+    /// veritabanlarında eksik sütunları burada ekliyoruz (veri kaybı olmadan).
+    /// </summary>
+    private static async Task EnsureGroupColumnsAsync(AppDbContext db, ILogger logger)
+    {
+        var isPostgres = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+
+        (string Table, string Column, string SqliteType, string PostgresType)[] columns =
+        [
+            ("Conversations", "IsGroup", "INTEGER NOT NULL DEFAULT 0", "boolean NOT NULL DEFAULT FALSE"),
+            ("Conversations", "Name", "TEXT NULL", $"character varying({Limits.GroupName}) NULL"),
+            ("Conversations", "CreatedById", "TEXT NULL", "uuid NULL"),
+            ("ConversationParticipants", "IsAdmin", "INTEGER NOT NULL DEFAULT 0", "boolean NOT NULL DEFAULT FALSE"),
+        ];
+
+        foreach (var (table, column, sqliteType, postgresType) in columns)
+        {
+            // Tablo/sütun adları sabit değerlerdir (kullanıcı girdisi değil), SQL enjeksiyonu riski yoktur.
+            var existsSql = isPostgres
+                ? $"SELECT COUNT(*)::int AS \"Value\" FROM information_schema.columns WHERE table_name = '{table}' AND column_name = '{column}'"
+                : $"SELECT COUNT(*) AS \"Value\" FROM pragma_table_info('{table}') WHERE name = '{column}'";
+
+            var exists = (await db.Database.SqlQueryRaw<int>(existsSql).ToListAsync()).FirstOrDefault() > 0;
+            if (exists) continue;
+
+            var type = isPostgres ? postgresType : sqliteType;
+#pragma warning disable EF1002 // Sabit tablo/sütun adları
+            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {type}");
+#pragma warning restore EF1002
+            logger.LogInformation("Veritabanına sütun eklendi: {Table}.{Column}", table, column);
         }
     }
 

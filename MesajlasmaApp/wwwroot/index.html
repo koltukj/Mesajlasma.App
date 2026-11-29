@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="lib/bootstrap-icons/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="styles.css?v=5.0">
+    <link rel="stylesheet" href="styles.css?v=5.1">
 </head>
 <body>
     <!-- Giriş / Kayıt -->
@@ -59,6 +59,7 @@
                     </div>
                 </div>
                 <div class="header-actions">
+                    <button class="action-btn" id="newGroupButton" title="Yeni grup oluştur"><i class="bi bi-people"></i></button>
                     <button class="action-btn" id="profileEditButton" title="Profil ve ayarlar"><i class="bi bi-gear"></i></button>
                     <button class="action-btn" id="logoutButton" title="Çıkış yap"><i class="bi bi-box-arrow-right"></i></button>
                 </div>
@@ -84,12 +85,13 @@
                 <div class="active-partner-meta">
                     <button class="action-btn mobile-back-btn" id="mobileBackBtn" title="Geri"><i class="bi bi-arrow-left"></i></button>
                     <img id="partnerAvatar" class="avatar" alt="Profil">
-                    <div class="partner-info">
+                    <div class="partner-info" id="partnerInfo">
                         <h2 id="partnerName"></h2>
                         <span id="partnerStatus" class="sub-text"></span>
                     </div>
                 </div>
                 <div class="header-actions">
+                    <button class="action-btn" id="groupInfoButton" title="Grup bilgisi" hidden><i class="bi bi-people-fill"></i></button>
                     <button class="action-btn" id="chatSearchButton" title="Mesajlarda ara"><i class="bi bi-search"></i></button>
                 </div>
             </header>
@@ -174,9 +176,65 @@
         </div>
     </div>
 
+    <!-- Yeni Grup Penceresi -->
+    <div class="modal-backdrop" id="groupModal" hidden>
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>Yeni Grup</h3>
+                <button class="icon-clear-btn" id="closeGroupModal"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <label class="field-label">Grup Adı</label>
+            <div class="input-field"><input type="text" id="groupNameInput" maxlength="60" placeholder="Örn. Proje Ekibi"></div>
+
+            <label class="field-label">Üyeler</label>
+            <div class="chips-row" id="groupSelectedChips"></div>
+            <div class="input-field">
+                <i class="bi bi-search"></i>
+                <input type="text" id="groupMemberSearch" placeholder="İsim veya e-posta ile kişi ara...">
+            </div>
+            <div class="picker-results" id="groupSearchResults"></div>
+
+            <button type="button" class="auth-submit-btn" id="createGroupBtn">Grubu Oluştur</button>
+        </div>
+    </div>
+
+    <!-- Grup Bilgisi Penceresi -->
+    <div class="modal-backdrop" id="groupInfoModal" hidden>
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>Grup Bilgisi</h3>
+                <button class="icon-clear-btn" id="closeGroupInfoModal"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <form id="groupRenameForm">
+                <label class="field-label">Grup Adı</label>
+                <div class="input-row">
+                    <div class="input-field"><input type="text" id="groupRenameInput" maxlength="60" required></div>
+                    <button type="submit" class="secondary-btn" id="groupRenameBtn">Kaydet</button>
+                </div>
+            </form>
+
+            <h4 class="modal-subtitle" id="groupMemberCount">Üyeler</h4>
+            <div class="member-list" id="groupMemberList"></div>
+
+            <div id="groupAddSection">
+                <label class="field-label">Üye Ekle</label>
+                <div class="input-field">
+                    <i class="bi bi-person-plus"></i>
+                    <input type="text" id="groupAddSearch" placeholder="İsim veya e-posta ile kişi ara...">
+                </div>
+                <div class="picker-results" id="groupAddResults"></div>
+            </div>
+
+            <hr class="modal-divider">
+            <button type="button" class="secondary-btn danger-btn full-btn" id="leaveGroupBtn"><i class="bi bi-box-arrow-left"></i> Gruptan Ayrıl</button>
+        </div>
+    </div>
+
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="lib/signalr/signalr.min.js"></script>
-    <script src="app.js?v=5.0"></script>
+    <script src="app.js?v=5.1"></script>
 </body>
 </html>

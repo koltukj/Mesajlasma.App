@@ -38,6 +38,16 @@ public sealed class Conversation
     public Guid Id { get; set; } = Guid.NewGuid();
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>true ise grup sohbeti, false ise iki kişilik birebir sohbet.</summary>
+    public bool IsGroup { get; set; }
+
+    /// <summary>Grup adı (birebir sohbetlerde null).</summary>
+    public string? Name { get; set; }
+
+    /// <summary>Grubu oluşturan kullanıcı (birebir sohbetlerde null).</summary>
+    public Guid? CreatedById { get; set; }
+
     public List<ConversationParticipant> Participants { get; set; } = [];
     public List<Message> Messages { get; set; } = [];
 }
@@ -48,6 +58,9 @@ public sealed class ConversationParticipant
     public Conversation Conversation { get; set; } = null!;
     public Guid UserId { get; set; }
     public User User { get; set; } = null!;
+
+    /// <summary>Grup yöneticisi mi? (isim değiştirme, üye ekleme/çıkarma). Birebir sohbetlerde kullanılmaz.</summary>
+    public bool IsAdmin { get; set; }
 
     /// <summary>Bu tarihe kadar (dahil) gönderilen mesajlar bu kullanıcıya teslim edildi.</summary>
     public DateTime? LastDeliveredAt { get; set; }

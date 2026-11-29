@@ -11,6 +11,9 @@ public sealed record UpdateProfileRequest(string? DisplayName, string? StatusMes
 public sealed record CreateConversationRequest(Guid UserId);
 public sealed record SendMessageRequest(string? Content);
 public sealed record EditMessageRequest(string? Content);
+public sealed record CreateGroupRequest(string? Name, List<Guid>? MemberIds);
+public sealed record RenameGroupRequest(string? Name);
+public sealed record AddGroupMembersRequest(List<Guid>? UserIds);
 
 // ---- Yanıtlar ----
 public sealed record MeDto(Guid Id, string DisplayName, string Email, string? AvatarUrl, string StatusMessage, bool IsInvisible);
@@ -32,7 +35,21 @@ public sealed record MessageDto(
     bool IsDeleted,
     string Status);
 
-public sealed record ConversationDto(Guid Id, UserDto OtherUser, MessageDto? LastMessage, int UnreadCount, DateTime UpdatedAt);
+/// <summary>Grup üyesi. Okundu/teslim zamanları gruptaki mesajların tik durumunu istemcide hesaplamak içindir.</summary>
+public sealed record GroupMemberDto(UserDto User, bool IsAdmin, DateTime? LastDeliveredAt, DateTime? LastReadAt);
+
+/// <param name="OtherUser">Sadece birebir sohbetlerde dolu.</param>
+/// <param name="Name">Sadece grup sohbetlerinde dolu.</param>
+/// <param name="Members">Sadece grup sohbetlerinde dolu (siz dahil tüm üyeler).</param>
+public sealed record ConversationDto(
+    Guid Id,
+    bool IsGroup,
+    string? Name,
+    UserDto? OtherUser,
+    List<GroupMemberDto>? Members,
+    MessageDto? LastMessage,
+    int UnreadCount,
+    DateTime UpdatedAt);
 
 public sealed record ApiError(string Error);
 
@@ -83,6 +100,45 @@ public static class DtoMapper
             message.EditedAt,
             message.IsDeleted,
             status);
+    }
+
+    /// <summary>
+    /// Mesajı gönderen dışındaki tüm katılımcıların en eski teslim/okuma zamanını döndürür.
+    /// Birebir sohbette bu karşı tarafın zamanıdır; grupta mesaj ancak herkes okuyunca "okundu" olur.
+    /// </summary>
+    public static MessageDto ToMessage(Message message, IReadOnlyCollection<ConversationParticipant> participants)
+    {
+        var recipients = participants.Where(participant => participant.UserId != message.SenderId).ToList();
+        if (recipients.Count == 0) return ToMessage(message, null, null);
+
+        DateTime? delivered = recipients.Any(item => item.LastDeliveredAt is null) ? null : recipients.Min(item => item.LastDeliveredAt);
+        DateTime? read = recipients.Any(item => item.LastReadAt is null) ? null : recipients.Min(item => item.LastReadAt);
+        return ToMessage(message, delivered, read);
+    }
+
+    public static GroupMemberDto ToGroupMember(ConversationParticipant participant, PresenceTracker presence) =>
+        new(ToUser(participant.User, presence), participant.IsAdmin, participant.LastDeliveredAt, participant.LastReadAt);
+
+    /// <param name="participants">Sohbetin tüm katılımcıları (User yüklü olmalı).</param>
+    public static ConversationDto ToConversation(
+        Conversation conversation, Guid currentUserId, IReadOnlyCollection<ConversationParticipant> participants,
+        Message? lastMessage, int unreadCount, PresenceTracker presence)
+    {
+        var last = lastMessage is null ? null : ToMessage(lastMessage, participants);
+
+        if (conversation.IsGroup)
+        {
+            var members = participants
+                .OrderByDescending(item => item.IsAdmin)
+                .ThenBy(item => item.User.DisplayName)
+                .Select(item => ToGroupMember(item, presence))
+                .ToList();
+            return new ConversationDto(conversation.Id, true, conversation.Name, null, members, last, unreadCount, conversation.UpdatedAt);
+        }
+
+        var other = participants.FirstOrDefault(item => item.UserId != currentUserId);
+        return new ConversationDto(conversation.Id, false, null,
+            other is null ? null : ToUser(other.User, presence), null, last, unreadCount, conversation.UpdatedAt);
     }
 
     private static string? AvatarUrl(User user) =>
