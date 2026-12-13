@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -106,11 +107,28 @@ app.UseRateLimiter();
 
 app.MapGet("/health", async (AppDbContext db) =>
     await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503));
+app.MapGet("/api/stats", async (AppDbContext db) =>
+{
+    var totalUsers = await db.Users.CountAsync();
+    var totalConversations = await db.Conversations.CountAsync();
+    var totalMessages = await db.Messages.CountAsync();
+
+    return Results.Json(new
+    {
+        totalUsers,
+        totalConversations,
+        totalMessages,
+        activityStatus = totalMessages >= 100
+            ? "Çok Aktif"
+            : "Normal"
+    });
+});
 
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapChatEndpoints();
 app.MapGroupEndpoints();
+app.MapFriendEndpoints();
 app.MapHub<ChatHub>("/hubs/chat");
 
 await app.InitializeDatabaseAsync();

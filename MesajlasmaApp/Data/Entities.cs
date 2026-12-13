@@ -91,6 +91,31 @@ public sealed class Message
     public List<HiddenMessage> HiddenFor { get; set; } = [];
 }
 
+public enum FriendshipStatus
+{
+    /// <summary>İstek gönderildi, karşı tarafın yanıtı bekleniyor.</summary>
+    Pending = 0,
+
+    /// <summary>İki kullanıcı arkadaş.</summary>
+    Accepted = 1,
+}
+
+/// <summary>
+/// Arkadaşlık isteği / arkadaşlık. Bir çift için tek satır tutulur (yön: isteği gönderen → alan).
+/// Reddedilen veya iptal edilen istekler silinir; böylece daha sonra yeniden istek gönderilebilir.
+/// </summary>
+public sealed class Friendship
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid RequesterId { get; set; }
+    public User Requester { get; set; } = null!;
+    public Guid AddresseeId { get; set; }
+    public User Addressee { get; set; } = null!;
+    public FriendshipStatus Status { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? RespondedAt { get; set; }
+}
+
 /// <summary>"Benden sil" ile gizlenen mesajlar.</summary>
 public sealed class HiddenMessage
 {

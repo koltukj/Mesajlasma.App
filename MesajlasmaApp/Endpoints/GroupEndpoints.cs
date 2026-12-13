@@ -36,9 +36,9 @@ public static class GroupEndpoints
         if (memberIds.Count + 1 > Limits.GroupMaxMembers)
             return Results.BadRequest(new ApiError($"Bir grupta en fazla {Limits.GroupMaxMembers} kişi olabilir"));
 
-        var existingCount = await db.Users.CountAsync(user => memberIds.Contains(user.Id));
-        if (existingCount != memberIds.Count)
-            return Results.BadRequest(new ApiError("Seçilen kişilerden bazıları bulunamadı"));
+        var friendIds = (await ChatQueries.GetFriendIdsAsync(db, userId)).ToHashSet();
+        if (!memberIds.All(friendIds.Contains))
+            return Results.BadRequest(new ApiError("Gruba sadece arkadaşlarınızı ekleyebilirsiniz"));
 
         var now = DateTime.UtcNow;
         var conversation = new Conversation
@@ -100,9 +100,9 @@ public static class GroupEndpoints
         if (currentIds.Count + newIds.Count > Limits.GroupMaxMembers)
             return Results.BadRequest(new ApiError($"Bir grupta en fazla {Limits.GroupMaxMembers} kişi olabilir"));
 
-        var existingCount = await db.Users.CountAsync(user => newIds.Contains(user.Id));
-        if (existingCount != newIds.Count)
-            return Results.BadRequest(new ApiError("Seçilen kişilerden bazıları bulunamadı"));
+        var friendIds = (await ChatQueries.GetFriendIdsAsync(db, userId)).ToHashSet();
+        if (!newIds.All(friendIds.Contains))
+            return Results.BadRequest(new ApiError("Gruba sadece arkadaşlarınızı ekleyebilirsiniz"));
 
         // Yeni üyeler eski mesajları görebilir ama hepsi "okunmamış" olarak sayılmaz.
         var now = DateTime.UtcNow;

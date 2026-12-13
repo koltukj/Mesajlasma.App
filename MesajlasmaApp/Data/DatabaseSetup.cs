@@ -47,6 +47,7 @@ public static class DatabaseSetup
         // EF Core Migrations'a geçilmelidir (README'ye bakın).
         await db.Database.EnsureCreatedAsync();
         await EnsureGroupColumnsAsync(db, logger);
+        await EnsureFriendshipsTableAsync(db, logger);
         logger.LogInformation("Veritabanı hazır ({Provider})", db.Database.ProviderName);
 
         if (app.Configuration.GetValue<bool>("Seed:DemoUsers") &&
@@ -91,9 +92,109 @@ public static class DatabaseSetup
         }
     }
 
+    /// <summary>
+    /// Arkadaşlık özelliğinden önce oluşturulmuş veritabanlarında Friendships tablosunu oluşturur.
+    /// Tablo ilk kez oluşturulurken, aralarında zaten birebir sohbet olan kullanıcılar arkadaş yapılır
+    /// (aksi halde mevcut sohbetlere mesaj gönderilemez hale gelirdi).
+    /// </summary>
+    private static async Task EnsureFriendshipsTableAsync(AppDbContext db, ILogger logger)
+    {
+        var isPostgres = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+
+        var existsSql = isPostgres
+            ? "SELECT COUNT(*)::int AS \"Value\" FROM information_schema.tables WHERE table_name = 'Friendships'"
+            : "SELECT COUNT(*) AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name = 'Friendships'";
+        var exists = (await db.Database.SqlQueryRaw<int>(existsSql).ToListAsync()).FirstOrDefault() > 0;
+        if (exists) return;
+
+        var statements = isPostgres
+            ? new[]
+            {
+                """
+                CREATE TABLE "Friendships" (
+                    "Id" uuid NOT NULL CONSTRAINT "PK_Friendships" PRIMARY KEY,
+                    "RequesterId" uuid NOT NULL,
+                    "AddresseeId" uuid NOT NULL,
+                    "Status" integer NOT NULL,
+                    "CreatedAt" timestamp with time zone NOT NULL,
+                    "RespondedAt" timestamp with time zone NULL,
+                    CONSTRAINT "FK_Friendships_Users_RequesterId" FOREIGN KEY ("RequesterId") REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    CONSTRAINT "FK_Friendships_Users_AddresseeId" FOREIGN KEY ("AddresseeId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+                )
+                """,
+                """CREATE UNIQUE INDEX "IX_Friendships_RequesterId_AddresseeId" ON "Friendships" ("RequesterId", "AddresseeId")""",
+                """CREATE INDEX "IX_Friendships_AddresseeId" ON "Friendships" ("AddresseeId")""",
+            }
+            : new[]
+            {
+                """
+                CREATE TABLE "Friendships" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_Friendships" PRIMARY KEY,
+                    "RequesterId" TEXT NOT NULL,
+                    "AddresseeId" TEXT NOT NULL,
+                    "Status" INTEGER NOT NULL,
+                    "CreatedAt" TEXT NOT NULL,
+                    "RespondedAt" TEXT NULL,
+                    CONSTRAINT "FK_Friendships_Users_RequesterId" FOREIGN KEY ("RequesterId") REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    CONSTRAINT "FK_Friendships_Users_AddresseeId" FOREIGN KEY ("AddresseeId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+                )
+                """,
+                """CREATE UNIQUE INDEX "IX_Friendships_RequesterId_AddresseeId" ON "Friendships" ("RequesterId", "AddresseeId")""",
+                """CREATE INDEX "IX_Friendships_AddresseeId" ON "Friendships" ("AddresseeId")""",
+            };
+
+        foreach (var statement in statements)
+        {
+            await db.Database.ExecuteSqlRawAsync(statement);
+        }
+
+        var added = await BackfillFriendshipsFromConversationsAsync(db);
+        logger.LogInformation("Friendships tablosu oluşturuldu; mevcut sohbetlerden {Count} arkadaşlık eklendi", added);
+    }
+
+    /// <summary>Aralarında birebir sohbet olan ama henüz arkadaş olmayan kullanıcıları arkadaş yapar.</summary>
+    private static async Task<int> BackfillFriendshipsFromConversationsAsync(AppDbContext db)
+    {
+        var pairs = await db.Conversations.AsNoTracking()
+            .Where(conversation => !conversation.IsGroup && conversation.Participants.Count == 2)
+            .Select(conversation => conversation.Participants.Select(participant => participant.UserId).ToList())
+            .ToListAsync();
+
+        var existing = await db.Friendships.AsNoTracking()
+            .Select(friendship => new { friendship.RequesterId, friendship.AddresseeId })
+            .ToListAsync();
+        var known = existing
+            .Select(item => (A: item.RequesterId, B: item.AddresseeId))
+            .Select(pair => pair.A.CompareTo(pair.B) < 0 ? pair : (pair.B, pair.A))
+            .ToHashSet();
+
+        var now = DateTime.UtcNow;
+        var added = 0;
+        foreach (var ids in pairs)
+        {
+            if (ids.Count != 2 || ids[0] == ids[1]) continue;
+            var key = ids[0].CompareTo(ids[1]) < 0 ? (ids[0], ids[1]) : (ids[1], ids[0]);
+            if (!known.Add(key)) continue;
+
+            db.Friendships.Add(new Friendship
+            {
+                RequesterId = key.Item1,
+                AddresseeId = key.Item2,
+                Status = FriendshipStatus.Accepted,
+                CreatedAt = now,
+                RespondedAt = now,
+            });
+            added++;
+        }
+
+        if (added > 0) await db.SaveChangesAsync();
+        return added;
+    }
+
     private static async Task SeedDemoDataAsync(AppDbContext db, IPasswordHasher<User> _)
     {
         // Mevcut otomatik demo verisi varsa temizle ve önceki data.json verilerini orijinal ID/şifreleriyle aktar
+        await db.Friendships.ExecuteDeleteAsync();
         await db.Messages.ExecuteDeleteAsync();
         await db.ConversationParticipants.ExecuteDeleteAsync();
         await db.Conversations.ExecuteDeleteAsync();
@@ -223,6 +324,9 @@ public static class DatabaseSetup
         db.Conversations.AddRange(c1, c2, c3, c4, c5, c6);
 
         await db.SaveChangesAsync();
+
+        // Demo sohbetlerindeki kişiler birbirine mesaj atabilsin diye arkadaş yap.
+        await BackfillFriendshipsFromConversationsAsync(db);
     }
 
     /// <summary>postgres://kullanici:sifre@host:5432/veritabani?sslmode=require → Npgsql bağlantı dizesi</summary>

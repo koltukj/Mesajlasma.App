@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="lib/bootstrap-icons/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="styles.css?v=5.1">
+    <link rel="stylesheet" href="styles.css?v=5.2">
 </head>
 <body>
     <!-- Giriş / Kayıt -->
@@ -77,6 +77,14 @@
                 </div>
             </div>
 
+            <div class="sidebar-tabs">
+                <button class="sidebar-tab active" id="tabChats" type="button"><i class="bi bi-chat-dots"></i> Sohbetler</button>
+                <button class="sidebar-tab" id="tabFriends" type="button">
+                    <i class="bi bi-person-heart"></i> Arkadaşlar
+                    <span class="tab-badge" id="friendRequestBadge" hidden></span>
+                </button>
+            </div>
+
             <div class="user-list" id="conversationList"></div>
         </aside>
 
@@ -106,7 +114,7 @@
                 <div class="welcome-placeholder" id="welcomePlaceholder">
                     <div class="icon-circle"><i class="bi bi-chat-left-text-fill"></i></div>
                     <h2>Sohbet Odasına Hoş Geldiniz</h2>
-                    <p>Sol panelden bir sohbet seçin veya arama kutusuna isim ya da e-posta yazarak yeni bir kişi bulun.</p>
+                    <p>Sol panelden bir sohbet seçin. Yeni biriyle konuşmak için önce isim veya e-posta ile arayıp arkadaşlık isteği gönderin.</p>
                 </div>
             </section>
 
@@ -114,6 +122,12 @@
             <div class="composer-bar" id="composerBar" hidden>
                 <div class="composer-bar-text" id="composerBarText"></div>
                 <button class="icon-clear-btn" id="composerBarCancel" title="İptal"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <!-- Arkadaş olunmayan birebir sohbetlerde mesaj kutusu yerine gösterilir -->
+            <div class="not-friend-bar" id="notFriendBar" hidden>
+                <span id="notFriendText"></span>
+                <div class="not-friend-actions" id="notFriendActions"></div>
             </div>
 
             <footer class="chat-input-container" id="chatInputContainer" hidden>
@@ -187,11 +201,11 @@
             <label class="field-label">Grup Adı</label>
             <div class="input-field"><input type="text" id="groupNameInput" maxlength="60" placeholder="Örn. Proje Ekibi"></div>
 
-            <label class="field-label">Üyeler</label>
+            <label class="field-label">Üyeler (sadece arkadaşlarınız eklenebilir)</label>
             <div class="chips-row" id="groupSelectedChips"></div>
             <div class="input-field">
                 <i class="bi bi-search"></i>
-                <input type="text" id="groupMemberSearch" placeholder="İsim veya e-posta ile kişi ara...">
+                <input type="text" id="groupMemberSearch" placeholder="Arkadaşlarınız arasında ara...">
             </div>
             <div class="picker-results" id="groupSearchResults"></div>
 
@@ -222,7 +236,7 @@
                 <label class="field-label">Üye Ekle</label>
                 <div class="input-field">
                     <i class="bi bi-person-plus"></i>
-                    <input type="text" id="groupAddSearch" placeholder="İsim veya e-posta ile kişi ara...">
+                    <input type="text" id="groupAddSearch" placeholder="Arkadaşlarınız arasında ara...">
                 </div>
                 <div class="picker-results" id="groupAddResults"></div>
             </div>
@@ -235,6 +249,6 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="lib/signalr/signalr.min.js"></script>
-    <script src="app.js?v=5.1"></script>
+    <script src="app.js?v=5.2"></script>
 </body>
 </html>

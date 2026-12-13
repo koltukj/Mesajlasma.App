@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("MesajlasmaApp")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+64efb2339a427d0f6226688895dc2919d0c08d88")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+da50b3992866c22e874593503385cc974b8f0c8c")]
 [assembly: System.Reflection.AssemblyProductAttribute("MesajlasmaApp")]
 [assembly: System.Reflection.AssemblyTitleAttribute("MesajlasmaApp")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

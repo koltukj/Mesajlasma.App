@@ -9,6 +9,7 @@ public static class RateLimits
     public const string Auth = "auth";
     public const string Messages = "messages";
     public const string Uploads = "uploads";
+    public const string FriendRequests = "friend-requests";
 
     public static IServiceCollection AddAppRateLimiting(this IServiceCollection services)
     {
@@ -48,6 +49,15 @@ public static class RateLimits
                 {
                     PermitLimit = 15,
                     Window = TimeSpan.FromMinutes(1),
+                }));
+
+            // Arkadaşlık isteği: kullanıcı başına 10 dakikada 30 istek (spam koruması)
+            options.AddPolicy(FriendRequests, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+                httpContext.User.Identity?.Name ?? httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 30,
+                    Window = TimeSpan.FromMinutes(10),
                 }));
         });
 

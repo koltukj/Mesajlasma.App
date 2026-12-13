@@ -3,10 +3,13 @@
     "",
     "\\MesajlasmaApp",
     "\\MesajlasmaApp\\Data",
+    "\\MesajlasmaApp\\Endpoints",
+    "\\MesajlasmaApp\\Hubs",
+    "\\MesajlasmaApp\\Infrastructure",
     "\\MesajlasmaApp\\Models",
-    "\\MesajlasmaApp\\Services",
-    "\\MesajlasmaApp\\wwwroot"
+    "\\MesajlasmaApp\\Properties",
+    "\\MesajlasmaApp\\Services"
   ],
-  "SelectedNode": "\\Baslat.bat",
+  "SelectedNode": "\\MesajlasmaApp\\Infrastructure\\AuthSetup.cs",
   "PreviewInSolutionExplorer": false
 }

@@ -14,6 +14,7 @@ public sealed record EditMessageRequest(string? Content);
 public sealed record CreateGroupRequest(string? Name, List<Guid>? MemberIds);
 public sealed record RenameGroupRequest(string? Name);
 public sealed record AddGroupMembersRequest(List<Guid>? UserIds);
+public sealed record SendFriendRequestRequest(Guid UserId);
 
 // ---- Yanıtlar ----
 public sealed record MeDto(Guid Id, string DisplayName, string Email, string? AvatarUrl, string StatusMessage, bool IsInvisible);
@@ -41,6 +42,7 @@ public sealed record GroupMemberDto(UserDto User, bool IsAdmin, DateTime? LastDe
 /// <param name="OtherUser">Sadece birebir sohbetlerde dolu.</param>
 /// <param name="Name">Sadece grup sohbetlerinde dolu.</param>
 /// <param name="Members">Sadece grup sohbetlerinde dolu (siz dahil tüm üyeler).</param>
+/// <param name="CanSend">Mesaj gönderilebilir mi? Birebir sohbette sadece arkadaşsanız true; gruplarda her zaman true.</param>
 public sealed record ConversationDto(
     Guid Id,
     bool IsGroup,
@@ -49,7 +51,24 @@ public sealed record ConversationDto(
     List<GroupMemberDto>? Members,
     MessageDto? LastMessage,
     int UnreadCount,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt,
+    bool CanSend);
+
+/// <summary>Kişi arama sonucu: kullanıcı bilgileri + sizinle arkadaşlık durumu.</summary>
+/// <param name="FriendStatus">none | friends | outgoing (siz istek gönderdiniz) | incoming (size istek geldi)</param>
+/// <param name="RequestId">Bekleyen bir istek varsa ID'si (kabul/iptal için).</param>
+public sealed record SearchUserDto(
+    Guid Id,
+    string DisplayName,
+    string? AvatarUrl,
+    string StatusMessage,
+    bool IsOnline,
+    DateTime? LastSeenAt,
+    string FriendStatus,
+    Guid? RequestId);
+
+public sealed record FriendRequestDto(Guid Id, UserDto User, DateTime CreatedAt);
+public sealed record FriendRequestsDto(List<FriendRequestDto> Incoming, List<FriendRequestDto> Outgoing);
 
 public sealed record ApiError(string Error);
 
@@ -122,7 +141,7 @@ public static class DtoMapper
     /// <param name="participants">Sohbetin tüm katılımcıları (User yüklü olmalı).</param>
     public static ConversationDto ToConversation(
         Conversation conversation, Guid currentUserId, IReadOnlyCollection<ConversationParticipant> participants,
-        Message? lastMessage, int unreadCount, PresenceTracker presence)
+        Message? lastMessage, int unreadCount, PresenceTracker presence, ISet<Guid> friendIds)
     {
         var last = lastMessage is null ? null : ToMessage(lastMessage, participants);
 
@@ -133,12 +152,20 @@ public static class DtoMapper
                 .ThenBy(item => item.User.DisplayName)
                 .Select(item => ToGroupMember(item, presence))
                 .ToList();
-            return new ConversationDto(conversation.Id, true, conversation.Name, null, members, last, unreadCount, conversation.UpdatedAt);
+            return new ConversationDto(conversation.Id, true, conversation.Name, null, members, last, unreadCount, conversation.UpdatedAt, true);
         }
 
         var other = participants.FirstOrDefault(item => item.UserId != currentUserId);
         return new ConversationDto(conversation.Id, false, null,
-            other is null ? null : ToUser(other.User, presence), null, last, unreadCount, conversation.UpdatedAt);
+            other is null ? null : ToUser(other.User, presence), null, last, unreadCount, conversation.UpdatedAt,
+            other is not null && friendIds.Contains(other.UserId));
+    }
+
+    public static SearchUserDto ToSearchUser(User user, PresenceTracker presence, string friendStatus, Guid? requestId)
+    {
+        var dto = ToUser(user, presence);
+        return new SearchUserDto(dto.Id, dto.DisplayName, dto.AvatarUrl, dto.StatusMessage, dto.IsOnline, dto.LastSeenAt,
+            friendStatus, requestId);
     }
 
     private static string? AvatarUrl(User user) =>

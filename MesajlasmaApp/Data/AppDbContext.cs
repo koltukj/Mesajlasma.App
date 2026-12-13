@@ -9,6 +9,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<ConversationParticipant> ConversationParticipants => Set<ConversationParticipant>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<HiddenMessage> HiddenMessages => Set<HiddenMessage>();
+    public DbSet<Friendship> Friendships => Set<Friendship>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -71,6 +72,21 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.HasOne(hidden => hidden.Message)
                 .WithMany(message => message.HiddenFor)
                 .HasForeignKey(hidden => hidden.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Friendship>(entity =>
+        {
+            entity.HasKey(friendship => friendship.Id);
+            entity.HasIndex(friendship => new { friendship.RequesterId, friendship.AddresseeId }).IsUnique();
+            entity.HasIndex(friendship => friendship.AddresseeId);
+            entity.HasOne(friendship => friendship.Requester)
+                .WithMany()
+                .HasForeignKey(friendship => friendship.RequesterId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(friendship => friendship.Addressee)
+                .WithMany()
+                .HasForeignKey(friendship => friendship.AddresseeId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

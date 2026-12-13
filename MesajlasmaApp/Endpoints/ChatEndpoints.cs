@@ -77,6 +77,8 @@ public static class ChatEndpoints
                 select new { ConversationId = grouped.Key, Count = grouped.Count() })
             .ToDictionaryAsync(item => item.ConversationId, item => item.Count);
 
+        var friendIds = (await ChatQueries.GetFriendIdsAsync(db, userId)).ToHashSet();
+
         var result = new List<ConversationDto>();
         foreach (var conversation in conversations.OrderByDescending(item => item.UpdatedAt))
         {
@@ -91,7 +93,8 @@ public static class ChatEndpoints
                 members,
                 lastMessages.FirstOrDefault(message => message.ConversationId == conversation.Id),
                 unreadCounts.GetValueOrDefault(conversation.Id),
-                presence));
+                presence,
+                friendIds));
         }
 
         return result;
@@ -106,6 +109,9 @@ public static class ChatEndpoints
 
         if (!await db.Users.AnyAsync(user => user.Id == request.UserId))
             return Results.NotFound(new ApiError("Kullanıcı bulunamadı"));
+
+        if (!await ChatQueries.AreFriendsAsync(db, userId, request.UserId))
+            return Results.Json(new ApiError("Mesaj göndermek için önce arkadaş olmalısınız"), statusCode: StatusCodes.Status403Forbidden);
 
         // Sadece birebir sohbetlere bak: 2 kişilik bir grup, birebir sohbet sayılmamalı.
         var conversationId = await db.Conversations
@@ -243,6 +249,14 @@ public static class ChatEndpoints
             .FirstOrDefaultAsync(item => item.Id == conversationId);
         if (conversation is null || conversation.Participants.All(participant => participant.UserId != senderId))
             return (null, Results.NotFound(new ApiError("Sohbet bulunamadı")));
+
+        // Birebir sohbette mesaj göndermek için arkadaş olmak gerekir (gruplarda gerekmez).
+        if (!conversation.IsGroup)
+        {
+            var other = conversation.Participants.FirstOrDefault(participant => participant.UserId != senderId);
+            if (other is null || !await ChatQueries.AreFriendsAsync(db, senderId, other.UserId))
+                return (null, Results.Json(new ApiError("Mesaj göndermek için önce arkadaş olmalısınız"), statusCode: StatusCodes.Status403Forbidden));
+        }
 
         var now = DateTime.UtcNow;
         var message = new Message

@@ -118,11 +118,8 @@ C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\rjimswa.dswa
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\rjsmrazor.dswa.cache.json
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\rjsmcshtml.dswa.cache.json
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\scopedcss\bundle\MesajlasmaApp.styles.css
-C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\1gmwn7u2le-{0}-lpx8p5zjh4-lpx8p5zjh4.gz
-C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\4zjsx65z2o-{0}-oy1yrjtdcp-oy1yrjtdcp.gz
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\qove86rzkz-{0}-26f9b7qkas-26f9b7qkas.gz
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\ikky3trgkp-{0}-pgpeah7kws-pgpeah7kws.gz
-C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\slehppfx9o-{0}-u6cuwjwp71-u6cuwjwp71.gz
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\staticwebassets.build.json
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\staticwebassets.build.json.cache
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\staticwebassets.development.json
@@ -136,3 +133,6 @@ C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\MesajlasmaAp
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\ref\MesajlasmaApp.dll
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\bin\Debug\net10.0\appsettings.Productions.json
 C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\staticwebassets.upToDateCheck.txt
+C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\1gmwn7u2le-{0}-nfuebl3vf1-nfuebl3vf1.gz
+C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\4zjsx65z2o-{0}-dpv874foa3-dpv874foa3.gz
+C:\Users\efeer\Music\Mesajlasma.App\MesajlasmaApp\obj\Debug\net10.0\compressed\slehppfx9o-{0}-9ex4mtua07-9ex4mtua07.gz

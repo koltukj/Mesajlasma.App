@@ -21,6 +21,9 @@ const state = {
     typingUsers: new Map(), // conversationId -> { userId, timer }
     selectionVersion: 0,
     groupDraftMembers: new Map(), // Yeni grup penceresinde seçilen kişiler: userId -> user
+    sidebarTab: 'chats',          // 'chats' | 'friends'
+    friends: [],
+    friendRequests: { incoming: [], outgoing: [] },
 };
 
 let connection = null;
@@ -60,7 +63,7 @@ async function enterApp() {
     document.getElementById('appContainer').hidden = false;
     renderCurrentUser();
     await startRealtime();
-    await loadConversations();
+    await Promise.all([loadConversations(), loadFriendData()]);
 }
 
 function toggleAuthMode(event) {
@@ -129,6 +132,9 @@ async function logout() {
     state.conversations = [];
     state.activeConversationId = null;
     state.messages = [];
+    state.friends = [];
+    state.friendRequests = { incoming: [], outgoing: [] };
+    updateFriendBadge();
     resetChatPane();
     showAuthScreen();
 }
@@ -162,7 +168,7 @@ async function startRealtime() {
     connection.onreconnecting(() => { banner.hidden = false; });
     connection.onreconnected(async () => {
         banner.hidden = true;
-        await loadConversations();
+        await Promise.all([loadConversations(), loadFriendData()]);
         if (state.activeConversationId && !state.inChatSearchMode) {
             await reloadActiveMessages();
         }
@@ -180,6 +186,7 @@ async function startRealtime() {
     connection.on('Typing', onPartnerTyping);
     connection.on('GroupUpdated', onGroupUpdated);
     connection.on('GroupRemoved', onGroupRemoved);
+    connection.on('FriendsChanged', onFriendsChanged);
 
     try {
         await connection.start();
@@ -372,6 +379,11 @@ function renderSidebarList() {
     const container = document.getElementById('conversationList');
     container.innerHTML = '';
 
+    if (state.sidebarTab === 'friends') {
+        renderFriendsTab(container);
+        return;
+    }
+
     const query = state.searchQuery.toLowerCase();
     const filtered = query
         ? state.conversations.filter(item => conversationTitle(item).toLowerCase().includes(query))
@@ -394,12 +406,9 @@ function renderSidebarList() {
         const extraUsers = state.searchUsers.filter(user => !existingUserIds.has(user.id));
 
         if (extraUsers.length > 0) {
-            const title = document.createElement('div');
-            title.className = 'list-section-title';
-            title.textContent = 'Yeni Sohbet Başlat';
-            container.appendChild(title);
+            container.appendChild(sectionTitle('Kişiler'));
             for (const user of extraUsers) {
-                container.appendChild(buildUserSearchItem(user));
+                container.appendChild(buildPersonItem(user));
             }
         } else if (filtered.length === 0) {
             const empty = document.createElement('div');
@@ -588,6 +597,11 @@ function markConversationRead(conversationId) {
 }
 
 function updatePartnerHeader() {
+    renderPartnerHeader();
+    updateComposerAvailability();
+}
+
+function renderPartnerHeader() {
     const conversation = state.conversations.find(item => item.id === state.activeConversationId);
     if (!conversation) return;
 
@@ -633,12 +647,13 @@ function resetChatPane() {
     document.getElementById('chatInputContainer').hidden = true;
     document.getElementById('chatSearchBar').hidden = true;
     document.getElementById('groupInfoButton').hidden = true;
+    document.getElementById('notFriendBar').hidden = true;
     clearComposerMode();
     document.getElementById('chatMessages').innerHTML = `
         <div class="welcome-placeholder">
             <div class="icon-circle"><i class="bi bi-chat-left-text-fill"></i></div>
             <h2>Sohbet Odasına Hoş Geldiniz</h2>
-            <p>Sol panelden bir sohbet seçin veya arama kutusuna isim ya da e-posta yazarak yeni bir kişi bulun.</p>
+            <p>Sol panelden bir sohbet seçin. Yeni biriyle konuşmak için önce isim veya e-posta ile arayıp arkadaşlık isteği gönderin.</p>
         </div>`;
     renderSidebarList();
 }
@@ -1158,17 +1173,20 @@ function onGroupRemoved({ conversationId, left }) {
 function setupUserPicker(inputId, resultsId, { excludeIds, onPick }) {
     const input = document.getElementById(inputId);
     const results = document.getElementById(resultsId);
-    let debounce = null;
-    let lastUsers = [];
 
+    // Gruba sadece arkadaşlar eklenebildiği için arama, arkadaş listesi içinde yapılır.
     const render = () => {
         results.innerHTML = '';
         const excluded = excludeIds();
-        const users = lastUsers.filter(user => !excluded.has(user.id));
-        if (input.value.trim().length >= 2 && users.length === 0) {
+        const query = input.value.trim().toLocaleLowerCase('tr-TR');
+        const users = state.friends.filter(user =>
+            !excluded.has(user.id) && (!query || user.displayName.toLocaleLowerCase('tr-TR').includes(query)));
+        if (users.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'list-empty';
-            empty.textContent = 'Eşleşen kişi bulunamadı';
+            empty.textContent = state.friends.length === 0
+                ? 'Henüz arkadaşınız yok. Önce "Arkadaşlar" sekmesinden arkadaş ekleyin.'
+                : query ? 'Eşleşen arkadaş bulunamadı' : 'Eklenebilecek başka arkadaşınız yok';
             results.appendChild(empty);
             return;
         }
@@ -1179,7 +1197,6 @@ function setupUserPicker(inputId, resultsId, { excludeIds, onPick }) {
             clone.addEventListener('click', () => {
                 onPick(user);
                 input.value = '';
-                lastUsers = [];
                 render();
                 input.focus();
             });
@@ -1187,28 +1204,14 @@ function setupUserPicker(inputId, resultsId, { excludeIds, onPick }) {
         }
     };
 
-    input.addEventListener('input', () => {
-        clearTimeout(debounce);
-        const query = input.value.trim();
-        if (query.length < 2) {
-            lastUsers = [];
-            render();
-            return;
-        }
-        debounce = setTimeout(async () => {
-            try {
-                lastUsers = await api(`/api/users/search?q=${encodeURIComponent(query)}`);
-                render();
-            } catch { /* yoksay */ }
-        }, 220);
-    });
+    input.addEventListener('input', render);
 
     return {
         reset() {
             input.value = '';
-            lastUsers = [];
             render();
         },
+        render,
     };
 }
 
@@ -1230,6 +1233,7 @@ function bindGroupEvents() {
         onPick: (user) => {
             state.groupDraftMembers.set(user.id, user);
             renderGroupDraftChips();
+            groupCreatePicker.render();
         },
     });
 
@@ -1280,6 +1284,7 @@ function renderGroupDraftChips() {
         remove.addEventListener('click', () => {
             state.groupDraftMembers.delete(user.id);
             renderGroupDraftChips();
+            groupCreatePicker.render();
         });
         chip.append(label, remove);
         container.appendChild(chip);
@@ -1428,6 +1433,302 @@ async function leaveGroup() {
 }
 
 // ============================================================================
+// Arkadaşlık
+// ============================================================================
+
+async function loadFriendData() {
+    try {
+        const [friends, requests] = await Promise.all([api('/api/friends'), api('/api/friends/requests')]);
+        state.friends = friends;
+        state.friendRequests = requests;
+        updateFriendBadge();
+        if (state.sidebarTab === 'friends') renderSidebarList();
+        updateComposerAvailability();
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+function updateFriendBadge() {
+    const badge = document.getElementById('friendRequestBadge');
+    const count = state.friendRequests.incoming.length;
+    badge.hidden = count === 0;
+    badge.textContent = count > 99 ? '99+' : String(count);
+}
+
+function switchSidebarTab(tab) {
+    state.sidebarTab = tab;
+    document.getElementById('tabChats').classList.toggle('active', tab === 'chats');
+    document.getElementById('tabFriends').classList.toggle('active', tab === 'friends');
+    document.getElementById('userSearchInput').placeholder = tab === 'friends'
+        ? 'Arkadaş ara veya isim/e-posta ile yeni kişi bul...'
+        : 'Sohbet ara veya isim/e-posta ile kişi bul...';
+    renderSidebarList();
+}
+
+async function onFriendsChanged({ type, user }) {
+    if (type === 'request' && user) toast(`👋 ${user.displayName} size arkadaşlık isteği gönderdi`);
+    if (type === 'accepted' && user) toast(`🎉 ${user.displayName} arkadaşlık isteğinizi kabul etti`);
+
+    await Promise.all([loadFriendData(), loadConversations()]);
+    await refreshUserSearch();
+}
+
+/** Arama kutusu doluysa sonuçları yeniden çeker (arkadaşlık durumları değişmiş olabilir). */
+async function refreshUserSearch() {
+    if (state.searchQuery.length < 2) return;
+    try {
+        state.searchUsers = await api(`/api/users/search?q=${encodeURIComponent(state.searchQuery)}`);
+        renderSidebarList();
+    } catch { /* yoksay */ }
+}
+
+function sectionTitle(text) {
+    const title = document.createElement('div');
+    title.className = 'list-section-title';
+    title.textContent = text;
+    return title;
+}
+
+function emptyNote(text) {
+    const empty = document.createElement('div');
+    empty.className = 'list-empty';
+    empty.textContent = text;
+    return empty;
+}
+
+function personButton(label, icon, onClick, variant = '', title = '') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `person-btn ${variant}`.trim();
+    if (!label) button.classList.add('icon-only');
+    button.innerHTML = `<i class="bi ${icon}"></i>`;
+    if (label) {
+        const span = document.createElement('span');
+        span.textContent = label;
+        button.appendChild(span);
+    }
+    if (title) button.title = title;
+    button.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        button.disabled = true;
+        try {
+            await onClick();
+        } finally {
+            button.disabled = false;
+        }
+    });
+    return button;
+}
+
+/** Avatar + ad + alt yazı + sağda aksiyon butonları olan satır. */
+function buildPersonRow(user, subText, actions, onRowClick = null) {
+    const item = document.createElement('div');
+    item.className = 'user-item';
+    if (onRowClick) {
+        item.addEventListener('click', onRowClick);
+    } else {
+        item.style.cursor = 'default';
+    }
+
+    const avatarWrap = document.createElement('div');
+    avatarWrap.className = 'avatar-wrap';
+    const avatar = document.createElement('img');
+    avatar.className = 'avatar';
+    avatar.alt = user.displayName;
+    avatar.src = avatarSrc(user);
+    avatarWrap.appendChild(avatar);
+    if (user.isOnline) {
+        const dot = document.createElement('span');
+        dot.className = 'presence-dot';
+        avatarWrap.appendChild(dot);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'user-item-body';
+    const name = document.createElement('div');
+    name.className = 'user-item-name';
+    name.textContent = user.displayName;
+    const sub = document.createElement('div');
+    sub.className = 'user-item-sub';
+    sub.textContent = subText;
+    body.append(name, sub);
+
+    const actionBox = document.createElement('div');
+    actionBox.className = 'person-actions';
+    actionBox.append(...actions);
+
+    item.append(avatarWrap, body, actionBox);
+    return item;
+}
+
+/** Arama sonucundaki kişi: arkadaşlık durumuna göre uygun butonu gösterir. */
+function buildPersonItem(user) {
+    switch (user.friendStatus) {
+        case 'friends':
+            return buildPersonRow(user, user.statusMessage || 'Arkadaşınız', [
+                personButton('Mesaj', 'bi-chat-dots', () => startConversationWith(user.id), 'primary'),
+            ], () => startConversationWith(user.id));
+        case 'outgoing':
+            return buildPersonRow(user, 'İstek gönderildi, yanıt bekleniyor', [
+                personButton('İptal', 'bi-x-lg', () => cancelFriendRequest(user.requestId), 'muted'),
+            ]);
+        case 'incoming':
+            return buildPersonRow(user, 'Size arkadaşlık isteği gönderdi', [
+                personButton('Kabul et', 'bi-check-lg', () => acceptFriendRequest(user.requestId), 'primary'),
+                personButton('', 'bi-x-lg', () => rejectFriendRequest(user.requestId), 'danger', 'Reddet'),
+            ]);
+        default:
+            return buildPersonRow(user, user.statusMessage || 'Arkadaş değilsiniz', [
+                personButton('Ekle', 'bi-person-plus', () => sendFriendRequest(user.id), 'primary'),
+            ]);
+    }
+}
+
+function renderFriendsTab(container) {
+    const query = state.searchQuery.toLocaleLowerCase('tr-TR');
+    const { incoming, outgoing } = state.friendRequests;
+
+    // Arama yapılıyorsa: eşleşen arkadaşlar + yeni kişiler
+    if (query) {
+        const matchingFriends = state.friends.filter(user => user.displayName.toLocaleLowerCase('tr-TR').includes(query));
+        if (matchingFriends.length > 0) {
+            container.appendChild(sectionTitle('Arkadaşlarım'));
+            for (const user of matchingFriends) container.appendChild(buildFriendRow(user));
+        }
+
+        const friendIds = new Set(state.friends.map(user => user.id));
+        const others = state.searchUsers.filter(user => !friendIds.has(user.id));
+        if (others.length > 0) {
+            container.appendChild(sectionTitle('Kişi Bul'));
+            for (const user of others) container.appendChild(buildPersonItem(user));
+        }
+
+        if (matchingFriends.length === 0 && others.length === 0) {
+            container.appendChild(emptyNote(state.searchQuery.length < 2 ? 'Aramak için en az 2 harf yazın' : 'Eşleşen kişi bulunamadı'));
+        }
+        return;
+    }
+
+    if (incoming.length > 0) {
+        container.appendChild(sectionTitle(`Gelen İstekler (${incoming.length})`));
+        for (const request of incoming) {
+            container.appendChild(buildPersonRow(request.user, `İstek: ${formatShortTime(request.createdAt)}`, [
+                personButton('Kabul et', 'bi-check-lg', () => acceptFriendRequest(request.id), 'primary'),
+                personButton('', 'bi-x-lg', () => rejectFriendRequest(request.id), 'danger', 'Reddet'),
+            ]));
+        }
+    }
+
+    if (outgoing.length > 0) {
+        container.appendChild(sectionTitle(`Gönderilen İstekler (${outgoing.length})`));
+        for (const request of outgoing) {
+            container.appendChild(buildPersonRow(request.user, 'Yanıt bekleniyor', [
+                personButton('İptal', 'bi-x-lg', () => cancelFriendRequest(request.id), 'muted'),
+            ]));
+        }
+    }
+
+    container.appendChild(sectionTitle(`Arkadaşlarım (${state.friends.length})`));
+    if (state.friends.length === 0) {
+        container.appendChild(emptyNote('Henüz arkadaşınız yok. Yukarıdaki kutuya isim veya e-posta yazarak kişi bulun ve arkadaşlık isteği gönderin.'));
+    }
+    for (const user of state.friends) container.appendChild(buildFriendRow(user));
+}
+
+function buildFriendRow(user) {
+    const sub = user.isOnline ? 'Çevrimiçi' : (user.statusMessage || 'Arkadaşınız');
+    return buildPersonRow(user, sub, [
+        personButton('', 'bi-chat-dots', () => startConversationWith(user.id), 'primary', 'Mesaj gönder'),
+        personButton('', 'bi-person-dash', () => removeFriend(user), 'danger', 'Arkadaşlıktan çıkar'),
+    ], () => startConversationWith(user.id));
+}
+
+async function friendAction(request, successMessage) {
+    try {
+        await request();
+        if (successMessage) toast(successMessage);
+        // Gerçek zamanlı olay da gelir; bağlantı kopuksa bile listeler güncel kalsın.
+        await Promise.all([loadFriendData(), loadConversations()]);
+        await refreshUserSearch();
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+function sendFriendRequest(userId) {
+    return friendAction(async () => {
+        const result = await api('/api/friends/requests', { method: 'POST', body: { userId } });
+        if (result?.status === 'friends') toast('Artık arkadaşsınız 🎉');
+        else toast('Arkadaşlık isteği gönderildi');
+    });
+}
+
+function acceptFriendRequest(requestId) {
+    return friendAction(() => api(`/api/friends/requests/${requestId}/accept`, { method: 'POST' }), 'Artık arkadaşsınız 🎉');
+}
+
+function rejectFriendRequest(requestId) {
+    return friendAction(() => api(`/api/friends/requests/${requestId}/reject`, { method: 'POST' }), 'İstek reddedildi');
+}
+
+function cancelFriendRequest(requestId) {
+    return friendAction(() => api(`/api/friends/requests/${requestId}`, { method: 'DELETE' }), 'İstek geri çekildi');
+}
+
+function removeFriend(user) {
+    if (!confirm(`${user.displayName} arkadaşlarınızdan çıkarılsın mı?\nEski mesajlarınız silinmez ama tekrar arkadaş olana kadar mesaj gönderemezsiniz.`)) {
+        return Promise.resolve();
+    }
+    return friendAction(() => api(`/api/friends/${user.id}`, { method: 'DELETE' }), 'Arkadaşlıktan çıkarıldı');
+}
+
+/** Arkadaş olunmayan birebir sohbette mesaj kutusunu gizleyip yerine bilgi çubuğu gösterir. */
+function updateComposerAvailability() {
+    const bar = document.getElementById('notFriendBar');
+    const input = document.getElementById('chatInputContainer');
+    const conversation = state.conversations.find(item => item.id === state.activeConversationId);
+    if (!conversation) {
+        bar.hidden = true;
+        return;
+    }
+
+    if (conversation.canSend) {
+        bar.hidden = true;
+        input.hidden = false;
+        return;
+    }
+
+    input.hidden = true;
+    clearComposerMode();
+    bar.hidden = false;
+
+    const other = conversation.otherUser;
+    const text = document.getElementById('notFriendText');
+    const actions = document.getElementById('notFriendActions');
+    actions.innerHTML = '';
+    if (!other) {
+        text.textContent = 'Bu sohbete mesaj gönderilemez.';
+        return;
+    }
+
+    const outgoing = state.friendRequests.outgoing.find(request => request.user.id === other.id);
+    const incoming = state.friendRequests.incoming.find(request => request.user.id === other.id);
+    if (incoming) {
+        text.textContent = `${other.displayName} size arkadaşlık isteği gönderdi. Kabul ederseniz mesajlaşabilirsiniz.`;
+        actions.append(
+            personButton('Kabul et', 'bi-check-lg', () => acceptFriendRequest(incoming.id), 'primary'),
+            personButton('Reddet', 'bi-x-lg', () => rejectFriendRequest(incoming.id), 'danger'));
+    } else if (outgoing) {
+        text.textContent = 'Arkadaşlık isteği gönderildi. Kabul edilince mesajlaşabilirsiniz.';
+        actions.append(personButton('İsteği geri çek', 'bi-x-lg', () => cancelFriendRequest(outgoing.id), 'muted'));
+    } else {
+        text.textContent = `Mesaj göndermek için ${other.displayName} ile arkadaş olmanız gerekiyor.`;
+        actions.append(personButton('Arkadaşlık isteği gönder', 'bi-person-plus', () => sendFriendRequest(other.id), 'primary'));
+    }
+}
+
+// ============================================================================
 // Olay Bağlantıları ve Yardımcılar
 // ============================================================================
 
@@ -1509,6 +1810,8 @@ function bindEvents() {
     document.getElementById('removeAvatarBtn').addEventListener('click', removeAvatar);
 
     bindGroupEvents();
+    document.getElementById('tabChats').addEventListener('click', () => switchSidebarTab('chats'));
+    document.getElementById('tabFriends').addEventListener('click', () => switchSidebarTab('friends'));
 }
 
 function clearUserSearch() {
